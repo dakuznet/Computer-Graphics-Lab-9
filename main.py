@@ -14,6 +14,7 @@ import revolution
 import surface
 import camera
 import lighting
+import texturing
 
 
 class App:
@@ -162,6 +163,8 @@ class App:
         tk.Checkbutton(left, text="Toon Shading (мультяшный стиль)", 
                        variable=self.toon_var, bg="#f4f4f4", anchor="w",
                        command=self._render).pack(fill=tk.X, padx=14)
+
+        self.texture_panel = texturing.TexturePanel(self, left)   # Лаб. 9 · Пункт 2
 
         # ── Журнал ──
         section("Журнал")
@@ -645,6 +648,11 @@ class App:
         vm = prj.view_matrix()
         view_dir = np.array([-vm[2][0], -vm[2][1], -vm[2][2]]) 
         scale = self._calc_scale(objects, cw, ch, mode)
+
+        # === Текстурирование (Лаба 9.2) — texturing.py ===
+        if self.texture_panel.active():
+            self.texture_panel.render(objects, cw, ch, cx, cy, scale, mode)
+            return
 
          # === ПРИОРИТЕТ 1: Фонг (Лаба 9.1.2) ===
         if self.phong_var.get():
