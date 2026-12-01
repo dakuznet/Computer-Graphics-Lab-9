@@ -31,6 +31,8 @@ class App:
         self.extra_objects = []
         self.zbuf_var = tk.BooleanVar(value=False)
         self.guro_var = tk.BooleanVar(value=False)
+        self.phong_var = tk.BooleanVar(value=False)
+        self.toon_var = tk.BooleanVar(value=False)
         self.light_pos = np.array([0.0, 5.0, 5.0], dtype=float)
         self.object_color = np.array([180, 180, 200], dtype=np.uint8)
 
@@ -151,6 +153,15 @@ class App:
         tk.Label(row, text="Z:", bg="#f4f4f4").pack(side=tk.LEFT)
         self.light_z_ent = tk.Entry(row, width=5); self.light_z_ent.insert(0, "5"); self.light_z_ent.pack(side=tk.LEFT)
         btn("Применить свет", self._update_light)
+
+        section("Лаб. 9 · Пункт 1.2 — Шейдинг Фонга")
+        tk.Checkbutton(left, text="Включить шейдинг Фонга", 
+                       variable=self.phong_var, bg="#f4f4f4", anchor="w",
+                       command=self._render).pack(fill=tk.X, padx=14)
+        
+        tk.Checkbutton(left, text="Toon Shading (мультяшный стиль)", 
+                       variable=self.toon_var, bg="#f4f4f4", anchor="w",
+                       command=self._render).pack(fill=tk.X, padx=14)
 
         # ── Журнал ──
         section("Журнал")
@@ -444,6 +455,64 @@ class App:
         photo = ImageTk.PhotoImage(img)
         self.canvas.create_image(0, 0, anchor="nw", image=photo)
         self.canvas.image = photo
+    def _render_phong(self, objects, cw, ch, cx, cy, scale, mode, view_dir):
+        """Режим Шейдинга Фонга (интерполяция нормалей)"""
+        from PIL import Image, ImageTk
+        
+        z_buffer = np.full((ch, cw), -np.inf, dtype=np.float32)
+        color_buffer = np.full((ch, cw, 3), 255, dtype=np.uint8)
+
+        try:
+            light_pos = np.array([
+                float(self.light_x_ent.get()),
+                float(self.light_y_ent.get()),
+                float(self.light_z_ent.get())
+            ], dtype=float)
+        except (ValueError, AttributeError):
+            light_pos = self.light_pos
+
+        is_toon = self.toon_var.get()
+
+        for poly in objects:
+            # Убедимся, что нормали есть
+            if not hasattr(poly, 'vertex_normals') or len(poly.vertex_normals) != len(poly.vertices):
+                poly.vertex_normals = lighting.compute_vertex_normals(poly)
+                
+            normals = poly.vertex_normals
+            
+            for face in poly.faces:
+                if self.culling_var.get():
+                    if poly.is_back_face(face, view_dir): continue
+
+                pts = face.points(poly.vertices)
+                screen_pts = []
+                vi = face.indices
+                face_normals = []
+
+                for k, p in enumerate(pts):
+                    proj = prj.project(p, mode, self.persp_distance)
+                    sx = int(round(cx + proj[0] * scale))
+                    sy = int(round(cy + proj[1] * scale))
+                    z = proj[2]
+                    screen_pts.append((sx, sy, z))
+                    face_normals.append(normals[vi[k]])
+
+                for i in range(1, len(screen_pts) - 1):
+                    n1 = face_normals[0]
+                    n2 = face_normals[i]
+                    n3 = face_normals[i + 1]
+                    
+                    lighting.rasterize_triangle_phong(
+                        screen_pts[0], screen_pts[i], screen_pts[i + 1],
+                        n1, n2, n3, light_pos, self.object_color,
+                        z_buffer, color_buffer, cw, ch,
+                        self._barycentric_coords, is_toon=is_toon
+                    )
+
+        img = Image.fromarray(color_buffer, 'RGB')
+        photo = ImageTk.PhotoImage(img)
+        self.canvas.create_image(0, 0, anchor="nw", image=photo)
+        self.canvas.image = photo
 
     def _calc_scale(self, objects, cw, ch, mode):
         """Адаптивный расчет масштаба."""
@@ -577,17 +646,22 @@ class App:
         view_dir = np.array([-vm[2][0], -vm[2][1], -vm[2][2]]) 
         scale = self._calc_scale(objects, cw, ch, mode)
 
-        # === ПРИОРИТЕТ 1: Гуро (Лаба 9) ===
+         # === ПРИОРИТЕТ 1: Фонг (Лаба 9.1.2) ===
+        if self.phong_var.get():
+            self._render_phong(objects, cw, ch, cx, cy, scale, mode, view_dir)
+            return
+        
+        # === ПРИОРИТЕТ 2: Гуро (Лаба 9) ===
         if self.guro_var.get():
             self._render_guro(objects, cw, ch, cx, cy, scale, mode, view_dir)
             return
 
-        # === ПРИОРИТЕТ 2: Старый Z-буфер (Лаба 8) ===
+        # === ПРИОРИТЕТ 3: Старый Z-буфер (Лаба 8) ===
         if self.zbuf_var.get():
             self._render_old_zbuffer(objects, cw, ch, cx, cy, scale, mode, view_dir)
             return
 
-        # === ПРИОРИТЕТ 3: Старый алгоритм художника (Лабы 6-7) ===
+        # === ПРИОРИТЕТ 4: Старый алгоритм художника (Лабы 6-7) ===
         faces = []
         for poly in objects:
             for face in poly.faces:
